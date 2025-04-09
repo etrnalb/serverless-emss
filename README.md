@@ -64,3 +64,4 @@ This project explicitly demonstrates adherence to the 6 Pillars:
 * **Shared Responsibility:** Relying on AWS's scale and commitment to renewable energy (region selection can further enhance this) helps minimize the carbon footprint of the workload.
 
 ## Architecture Diagram (Conceptual)
+# serverless-emss
