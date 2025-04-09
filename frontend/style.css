@@ -1,0 +1,147 @@
+/* --- Global Resets & Body Styling --- */
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box; /* Makes padding/border included in element's width/height */
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen,
+                 Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif; /* Modern system fonts */
+    background-color: #f0f2f5; /* Light grey background */
+    color: #333;
+    line-height: 1.6;
+    display: flex;          /* Use flexbox for centering */
+    justify-content: center; /* Center horizontally */
+    align-items: center;    /* Center vertically */
+    min-height: 100vh;      /* Ensure body takes at least full viewport height */
+    padding: 20px;          /* Add padding around the edges */
+}
+
+/* --- Container Styling --- */
+.container {
+    background-color: #ffffff; /* White background for the form area */
+    padding: 35px 45px;       /* Generous padding */
+    border-radius: 10px;      /* Rounded corners */
+    box-shadow: 0 5px 15px rgba(0, 0, 0, 0.1); /* Soft shadow */
+    width: 100%;              /* Responsive width */
+    max-width: 480px;         /* Max width for larger screens */
+    text-align: left;         /* Align text left within container */
+}
+
+/* --- Heading Styling --- */
+h1 {
+    color: #1d3557; /* Dark blue heading */
+    margin-bottom: 30px;
+    text-align: center;
+    font-weight: 600;
+    font-size: 1.8rem; /* Larger heading */
+}
+
+/* --- Form Element Styling --- */
+label {
+    display: block;      /* Labels on their own line */
+    margin-bottom: 8px;  /* Space below label */
+    font-weight: 600;
+    color: #495057;      /* Slightly muted label color */
+    font-size: 0.95rem;
+}
+
+input[type="text"] {
+    width: 100%;          /* Full width */
+    padding: 12px 15px;   /* Comfortable padding inside */
+    margin-bottom: 20px;  /* Space below input */
+    border: 1px solid #ced4da; /* Standard border */
+    border-radius: 6px;   /* Slightly more rounded corners */
+    font-size: 1rem;
+    color: #495057;
+    transition: border-color 0.2s ease-in-out, box-shadow 0.2s ease-in-out; /* Smooth transitions */
+}
+
+input[type="text"]:focus {
+    border-color: #80bdff;  /* Light blue border on focus */
+    outline: none;          /* Remove default browser outline */
+    box-shadow: 0 0 0 3px rgba(0, 123, 255, 0.25); /* Subtle glow effect */
+}
+
+/* --- Button Styling --- */
+button[type="submit"] {
+    width: 100%;
+    padding: 12px 20px;
+    background-image: linear-gradient(to right, #007bff, #0056b3); /* Gradient background */
+    color: #ffffff;
+    border: none;
+    border-radius: 6px;
+    font-size: 1.1rem;
+    font-weight: bold;
+    cursor: pointer;
+    transition: opacity 0.2s ease, transform 0.1s ease;
+    margin-top: 10px; /* Space above button */
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+button[type="submit"]:hover {
+    opacity: 0.9; /* Slightly fade on hover */
+}
+
+button[type="submit"]:active {
+    transform: scale(0.99); /* Slight press effect */
+    opacity: 1;
+}
+
+/* --- Response Area Styling --- */
+#response {
+    margin-top: 30px;
+    padding: 15px 20px;
+    border-radius: 6px;
+    background-color: #e9ecef; /* Default background */
+    border: 1px solid #dee2e6;
+    font-family: 'Courier New', Courier, monospace; /* Monospace for response */
+    font-size: 0.9rem;
+    word-wrap: break-word; /* Wrap long text */
+    min-height: 60px;      /* Ensure it has some visible space */
+    line-height: 1.4;
+    color: #495057;        /* Default text color */
+    text-align: left;
+    transition: background-color 0.3s ease, border-color 0.3s ease, color 0.3s ease;
+}
+
+/* Optional: Add these classes dynamically using JavaScript in script.js */
+#response.success {
+    background-color: #d1e7dd; /* Greenish background for success */
+    border-color: #badbcc;
+    color: #0f5132;            /* Dark green text */
+}
+
+#response.error {
+    background-color: #f8d7da; /* Reddish background for error */
+    border-color: #f5c2c7;
+    color: #842029;            /* Dark red text */
+}
+
+/* --- Basic Responsive Adjustments --- */
+@media (max-width: 520px) {
+    .container {
+        padding: 25px 20px; /* Reduce padding on smaller screens */
+    }
+
+    h1 {
+        font-size: 1.6rem; /* Slightly smaller heading */
+        margin-bottom: 20px;
+    }
+
+    input[type="text"], button[type="submit"] {
+        padding: 10px 12px; /* Slightly smaller padding */
+        font-size: 1rem;
+    }
+
+    button[type="submit"] {
+        font-size: 1rem;
+    }
+
+    #response {
+        margin-top: 20px;
+        padding: 12px 15px;
+        font-size: 0.85rem;
+    }
+}

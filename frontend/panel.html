@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Serverless EMS Panel</title>
+    <link rel="stylesheet" href="style.css"> <script src="https://unpkg.com/@aws-amplify/core@latest/dist/aws-amplify-core.min.js"></script>
+    <script src="https://unpkg.com/@aws-amplify/auth@latest/dist/aws-amplify-auth.min.js"></script>
+    <script src="aws-exports.js"></script>
+    </head>
+<body>
+    <div class="container">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+             <h1 style="margin-bottom: 0;">EMS Panel</h1>
+             <button id="sign-out-button" style="padding: 5px 10px; font-size: 0.9rem; width: auto;">Sign Out</button>
+        </div>
+        <p>Welcome, <span id="user-identifier">user</span>!</p> <hr style="margin: 15px 0;">
+
+        <h2>Send New Event</h2>
+        <form id="event-form">
+            <label for="eventId">Event ID:</label><br>
+            <input type="text" id="eventId" name="eventId" required><br><br>
+
+            <label for="eventType">Event Type:</label><br>
+            <input type="text" id="eventType" name="eventType" required><br><br>
+
+            <button type="submit">Send Event</button>
+        </form>
+
+        <div id="response">Enter event details and click Send.</div>
+    </div>
+
+    <script src="panel.js"></script>
+</body>
+</html>

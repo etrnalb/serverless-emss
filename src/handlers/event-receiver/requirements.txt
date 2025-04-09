@@ -1,0 +1,3 @@
+boto3 >= 1.28 # AWS SDK - specify version for consistency
+python-json-logger >= 2.0 # For structured logging
+requests # Example dependency (remove if not needed)
