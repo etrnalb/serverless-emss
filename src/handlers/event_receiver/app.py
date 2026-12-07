@@ -2,8 +2,7 @@ import json
 import os
 import boto3
 import logging
-from pythonjsonlogger import jsonlogger # Import
-import datetime # Needed for context example
+from pythonjsonlogger.json import JsonFormatter
 
 # --- Configure JSON logging ---
 logger = logging.getLogger()
@@ -11,7 +10,7 @@ if logger.hasHandlers():
     logger.handlers.clear()
 logHandler = logging.StreamHandler()
 # Using a format compatible with CloudWatch Logs Insights standard fields
-formatter = jsonlogger.JsonFormatter(
+formatter = JsonFormatter(
     fmt='%(asctime)s %(levelname)s %(name)s %(message)s'
 )
 logHandler.setFormatter(formatter)
@@ -22,6 +21,7 @@ logger.setLevel(os.environ.get('LOG_LEVEL', 'INFO'))
 # Performance: Initialize SDK clients outside handler
 secrets_manager_client = boto3.client('secretsmanager')
 APP_SECRET_NAME = os.environ.get('APP_SECRET_NAME')
+ALLOWED_ORIGIN = os.environ.get('ALLOWED_ORIGIN', '')
 cached_app_secret = None
 
 def get_app_secret(secret_name):
@@ -52,6 +52,14 @@ def get_app_secret(secret_name):
         # Re-raise critical config failure - the function cannot proceed without config
         raise e
 
+def respond(status, body):
+    """API Gateway only answers the preflight, so every response needs the CORS header too."""
+    return {
+        'statusCode': status,
+        'headers': {'Content-Type': 'application/json', 'Access-Control-Allow-Origin': ALLOWED_ORIGIN},
+        'body': json.dumps(body),
+    }
+
 def lambda_handler(event, context):
     """ Handles validated incoming API Gateway requests. """
     log_extras = {
@@ -61,18 +69,18 @@ def lambda_handler(event, context):
     }
     logger.info("EventReceiver invocation started", extra=log_extras)
 
-    # Authorizer context is passed if Lambda Authorizer is configured correctly
-    authorizer_context = event.get('requestContext', {}).get('authorizer', {})
-    logger.info("Authorizer context received", extra={"authorizer_context": authorizer_context})
+    # Log only the user's ID, not the whole token claims (which include the email)
+    claims = event.get('requestContext', {}).get('authorizer', {}).get('claims', {})
+    logger.info("Authenticated request", extra={"user_sub": claims.get('sub')})
 
     try:
         # 1. Retrieve sensitive application configuration
-        # This assumes the request is already authorized by the Lambda Authorizer
+        # The Cognito authorizer has already validated the token
         app_config = get_app_secret(APP_SECRET_NAME)
         if not app_config:
              # Defensive check, although get_app_secret should raise an error if fetching fails
              logger.critical("App config is missing after attempting fetch.")
-             return {'statusCode': 500, 'body': json.dumps({'message': 'Internal Server Error - Failed to load configuration'})}
+             return respond(500, {'message': 'Internal Server Error - Failed to load configuration'})
 
         # Example: Log that config was loaded (don't log sensitive values)
         logger.info("Application configuration loaded", extra={"config_keys": list(app_config.keys())})
@@ -81,13 +89,15 @@ def lambda_handler(event, context):
         if 'body' in event and event['body']:
             try:
                 payload = json.loads(event['body'])
+                if not isinstance(payload, dict):
+                    return respond(400, {'message': 'Request body must be a JSON object'})
                 # Log keys and value types, not sensitive values themselves
                 log_payload_info = {k: type(v).__name__ for k, v in payload.items()}
                 logger.info("Received payload", extra={"payload_info": log_payload_info})
             except json.JSONDecodeError as e:
                  # Handle malformed JSON
-                 logger.warning("Failed to parse request body as JSON.", extra={"error": str(e), "body_snippet": event.get('body', '')[:100]})
-                 return {'statusCode': 400, 'body': json.dumps({'message': 'Invalid JSON format in request body'})}
+                 logger.warning("Failed to parse request body as JSON.", extra={"error": str(e)})
+                 return respond(400, {'message': 'Invalid JSON format in request body'})
         else:
             # Handle cases where no body is expected or provided
             payload = None
@@ -106,38 +116,14 @@ def lambda_handler(event, context):
 
         # 4. Return a success response to API Gateway
         logger.info("EventReceiver invocation finished successfully.", extra=log_extras)
-        return {
-            'statusCode': 200,
-            'headers': {
-                'Content-Type': 'application/json'
-                # Add CORS headers here if NOT handled by API Gateway's CORS config (they are handled there in this template)
-            },
-            'body': json.dumps({
-                'message': 'Event received successfully!',
-                'details': processing_result,
-                'processed_by_request_id': context.aws_request_id
-            })
-        }
+        return respond(200, {
+            'message': 'Event received successfully!',
+            'details': processing_result,
+            'processed_by_request_id': context.aws_request_id
+        })
 
     except Exception as e:
         # Reliability: Catch any unexpected errors during processing
         logger.error("Unhandled exception during event processing", extra={"error": str(e)}, exc_info=True)
 
-        # Note: For synchronous API Gateway invocations like this, the DLQ configured on the Lambda
-        # function definition in template.yaml will NOT automatically catch these exceptions.
-        # DLQs primarily work for async invocations. We still need to return an error response.
-        # You could manually send the failed event details to the DLQ here if required:
-        # try:
-        #    sqs_client = boto3.client('sqs')
-        #    dlq_url = os.environ.get('DLQ_URL')
-        #    if dlq_url:
-        #        sqs_client.send_message(QueueUrl=dlq_url, MessageBody=json.dumps(event))
-        #        logger.info("Sent failed event to DLQ", extra={"dlq_url": dlq_url})
-        # except Exception as dlq_e:
-        #    logger.error("Failed to send message to DLQ", extra={"dlq_error": str(dlq_e)})
-
-        return {
-            'statusCode': 500,
-            'headers': { 'Content-Type': 'application/json' },
-            'body': json.dumps({'message': 'Internal Server Error', 'error_ref': context.aws_request_id})
-        }
+        return respond(500, {'message': 'Internal Server Error', 'error_ref': context.aws_request_id})

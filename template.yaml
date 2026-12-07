@@ -1,132 +1,81 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
-  serverless-ems (Well-Architected + Cognito Auth)
-  Serverless Event Management System demonstrating the 6 Pillars,
-  using Amazon Cognito for user authentication, S3/CloudFront frontend, WAF, and monitoring.
+  Serverless event API with Cognito login, a static frontend on S3 and CloudFront,
+  WAF and monitoring. Deploy in us-east-1 (required for a CloudFront WAF).
 
 Parameters:
-  AppSecretName: # Kept for EventReceiverFunction's config
+  AppSecretName:
     Type: String
-    Description: REQUIRED. Name (not ARN) of the secret in Secrets Manager holding app configuration JSON. E.g. dev/serverless-ems/config
-  # AuthTokenSecretName: REMOVED
+    Description: Name (not ARN) of a Secrets Manager secret holding app configuration JSON
   NotificationEmail:
     Type: String
-    Description: REQUIRED. Email address for budget and alarm notifications.
+    Description: Email address for alarm and budget notifications
   FrontendS3BucketName:
     Type: String
-    Description: REQUIRED. Globally unique name for the S3 bucket to host frontend assets. E.g. my-unique-ems-frontend-12345
+    Description: Globally unique name for the frontend bucket
 
 Globals:
   Function:
     Timeout: 15
     MemorySize: 256
-    Runtime: python3.11
-    Environment:
-      Variables:
-        LOG_LEVEL: "INFO"
-        APP_SECRET_NAME: !Ref AppSecretName # Still needed by EventReceiver
-
-# Metadata section remains the same...
+    Runtime: python3.14
 
 Resources:
-
-  # --- Pillar: Security - Cognito User Pool ---
-  MyCognitoUserPool:
+  # --- Authentication ---
+  UserPool:
     Type: AWS::Cognito::UserPool
     Properties:
       UserPoolName: !Sub "${AWS::StackName}-UserPool"
-      # UsernameConfiguration: { CaseSensitive: false } # Default is case sensitive
-      AliasAttributes: # Allow users to sign in with email instead of username
-        - email
-      AutoVerifiedAttributes: # Auto-verify email if user signs up with it (or phone_number)
-        - email
-      Policies: # Basic password policy (customize as needed)
+      AliasAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true # no public sign-up
+      Policies:
         PasswordPolicy:
-          MinimumLength: 8
+          MinimumLength: 12
           RequireLowercase: true
           RequireNumbers: true
           RequireSymbols: false
           RequireUppercase: true
-          # TemporaryPasswordValidityDays: 7
-      # MFA Configuration (Optional - uncomment and configure if 2FA is desired)
-      # MfaConfiguration: OPTIONAL # Can be OFF, ON (required for all users), or OPTIONAL (user choice)
-      # SmsConfiguration: # Requires SNS role setup if using SMS MFA
-      #   ExternalId: !Sub "${AWS::StackName}-sms-external-id"
-      #   SnsCallerArn: arn:aws:iam::ACCOUNT_ID:role/CognitoSnsRole # Replace with actual SNS Role ARN
-      # Schema: Add custom attributes if needed
-      # DeletionProtection: ENABLED # Recommended for production
 
-  MyCognitoUserPoolClient:
+  UserPoolClient:
     Type: AWS::Cognito::UserPoolClient
     Properties:
-      UserPoolId: !Ref MyCognitoUserPool
+      UserPoolId: !Ref UserPool
       ClientName: !Sub "${AWS::StackName}-WebClient"
-      GenerateSecret: false # Public client for web apps does not use a client secret
-      SupportedIdentityProviders: # Allow sign in via Cognito itself
-        - COGNITO
-      AllowedOAuthFlowsUserPoolClient: true # Enable OAuth flows often used by Amplify
-      AllowedOAuthFlows:
-        - code # Standard authorization code grant flow
-        - implicit # Implicit grant (useful for SPAs)
-      AllowedOAuthScopes: # Scopes the client can request
-        - phone
-        - email
-        - openid
-        - profile
-        - aws.cognito.signin.user.admin
-      CallbackURLs: # URLs where Cognito can redirect after login/logout
-        # IMPORTANT: For local testing add http://localhost:PORT if needed
-        # For deployed app, add your CloudFront domain URL
-        - https://localhost:3000 # Example for local dev
-        # Add deployed URL placeholder - replace later or configure dynamically
-        # - !Sub "https://${MyCloudFrontDistribution.DomainName}/"
-      LogoutURLs:
-        - https://localhost:3000/login.html # Example for local dev logout redirect
-        # - !Sub "https://${MyCloudFrontDistribution.DomainName}/login.html"
-      # PreventUserExistenceErrors: ENABLED # Recommended security setting
-      # EnableTokenRevocation: true # Recommended
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
 
-  # --- Pillar: Reliability - DLQ (No changes) ---
-  LambdaFailureDLQ:
-    Type: AWS::SQS::Queue
-    Properties:
-      QueueName: !Sub "${AWS::StackName}-Lambda-Failure-DLQ"
-      MessageRetentionPeriod: 1209600
-
-  # --- Pillar: Security - Authorizer Function (REMOVED) ---
-  # AuthorizerFunction: REMOVED
-
-  # --- Pillar: Security - API Gateway with Cognito Authorizer ---
+  # --- API ---
   EventApi:
     Type: AWS::Serverless::Api
     Properties:
+      Name: !Sub "${AWS::StackName}-api"
       StageName: Prod
-      Description: API Gateway for Serverless EMS (Cognito Auth)
-      Cors: # Keep CORS for frontend interaction
+      Cors:
         AllowMethods: "'POST,OPTIONS'"
-        AllowHeaders: "'Content-Type,X-Amz-Date,Authorization,X-Api-Key,X-Amz-Security-Token'" # Authorization header is used for Cognito JWT
-        AllowOrigin: "'*'" # WARNING: For demo only. Replace with CloudFront domain.
-      Auth: # Security: Configure Cognito User Pool Authorizer
-        DefaultAuthorizer: CognitoUserPoolAuthorizer # Define a name for the authorizer
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: !Sub "'https://${Distribution.DomainName}'"
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        AddDefaultAuthorizerToCorsPreflight: false # browsers send preflights without a token
         Authorizers:
-          CognitoUserPoolAuthorizer:
-            UserPoolArn: !GetAtt MyCognitoUserPool.Arn # Link to the User Pool ARN
-            # Optional: Specify token validation settings if needed
-            # Identity: { Header: Authorization } # Default behavior looks for Authorization header
+          CognitoAuthorizer:
+            UserPoolArn: !GetAtt UserPool.Arn
 
-  # --- Pillar: Reliability, Performance, Cost, Security - Event Receiver Function (Minor Changes) ---
   EventReceiverFunction:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub "${AWS::StackName}-EventReceiverFunction"
-      Description: Main Lambda function to process incoming events (Cognito Auth)
       CodeUri: src/handlers/event_receiver/
       Handler: app.lambda_handler
-      # Environment variable for AuthTokenSecretName removed from Globals/here
-      Environment: # Inherits LOG_LEVEL, APP_SECRET_NAME from Globals
+      Environment:
         Variables:
-          DLQ_URL: !Ref LambdaFailureDLQ
+          LOG_LEVEL: INFO
+          APP_SECRET_NAME: !Ref AppSecretName
+          ALLOWED_ORIGIN: !Sub "https://${Distribution.DomainName}"
       Events:
         ReceiveEvent:
           Type: Api
@@ -134,176 +83,158 @@ Resources:
             Path: /events
             Method: post
             RestApiId: !Ref EventApi
-            Auth: # Security: Use the Cognito authorizer defined above
-              Authorizer: CognitoUserPoolAuthorizer
-      Policies: # Security: Least Privilege
+      Policies:
         - AWSLambdaBasicExecutionRole
-        - Statement: # STILL Needs access to its OWN App Config Secret
+        - Statement:
             - Effect: Allow
               Action: secretsmanager:GetSecretValue
               Resource: !Sub "arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:${AppSecretName}-*"
-        - SQSSendMessagePolicy: # Allow sending messages ONLY to the DLQ
-            QueueName: !GetAtt LambdaFailureDLQ.QueueName
-      DeadLetterQueue: # Reliability: Send failed async invocation records to DLQ
-        Type: SQS
-        TargetArn: !GetAtt LambdaFailureDLQ.Arn
 
-  # --- Frontend Hosting (S3, CloudFront, OAI, Policy - No changes) ---
+  # --- Frontend ---
   FrontendBucket:
     Type: AWS::S3::Bucket
     Properties:
       BucketName: !Ref FrontendS3BucketName
-      AccessControl: Private
-      PublicAccessBlockConfiguration: { BlockPublicAcls: true, BlockPublicPolicy: true, IgnorePublicAcls: true, RestrictPublicBuckets: true }
-      WebsiteConfiguration: { IndexDocument: panel.html, ErrorDocument: login.html } # Change Index to panel, Error to login
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
       VersioningConfiguration: { Status: Enabled }
       LifecycleConfiguration:
-        Rules: [{ Id: ExpireOldVersions, Status: Enabled, NoncurrentVersionExpiration: { NoncurrentDays: 90 } }]
+        Rules:
+          - Id: ExpireOldVersions
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 90 }
+
+  OriginAccessIdentity:
+    Type: AWS::CloudFront::CloudFrontOriginAccessIdentity
+    Properties:
+      CloudFrontOriginAccessIdentityConfig:
+        Comment: !Sub "OAI for ${FrontendS3BucketName}"
 
   FrontendBucketPolicy:
     Type: AWS::S3::BucketPolicy
     Properties:
       Bucket: !Ref FrontendBucket
       PolicyDocument:
-        Statement: [{ Action: s3:GetObject, Effect: Allow, Resource: !Sub "arn:aws:s3:::${FrontendS3BucketName}/*", Principal: { CanonicalUser: !GetAtt MyCloudFrontOAI.S3CanonicalUserId } }]
+        Statement:
+          - Effect: Allow
+            Action: s3:GetObject
+            Resource: !Sub "${FrontendBucket.Arn}/*"
+            Principal: { CanonicalUser: !GetAtt OriginAccessIdentity.S3CanonicalUserId }
 
-  MyCloudFrontOAI:
-    Type: AWS::CloudFront::CloudFrontOriginAccessIdentity
-    Properties:
-      CloudFrontOriginAccessIdentityConfig: { Comment: !Sub "OAI for ${FrontendS3BucketName}" }
-
-  MyCloudFrontDistribution:
+  Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
       DistributionConfig:
-        Comment: !Sub "CloudFront distribution for ${AWS::StackName} frontend"
         Enabled: true
         HttpVersion: http2
-        DefaultRootObject: panel.html # Changed to panel.html
+        DefaultRootObject: panel.html
+        WebACLId: !GetAtt WebAcl.Arn
         Origins:
           - Id: S3Origin
-            DomainName: !GetAtt FrontendBucket.DomainName
-            S3OriginConfig: { OriginAccessIdentity: !Sub "origin-access-identity/cloudfront/${MyCloudFrontOAI}" }
+            DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            S3OriginConfig:
+              OriginAccessIdentity: !Sub "origin-access-identity/cloudfront/${OriginAccessIdentity}"
         DefaultCacheBehavior:
           TargetOriginId: S3Origin
           ViewerProtocolPolicy: redirect-to-https
-          AllowedMethods: [GET, HEAD, OPTIONS]
-          CachedMethods: [GET, HEAD, OPTIONS]
+          AllowedMethods: [GET, HEAD]
           Compress: true
-          ForwardedValues: { QueryString: false, Cookies: { Forward: none } }
-          DefaultTTL: 86400
-          MaxTTL: 31536000
-          MinTTL: 0
-        ViewerCertificate: { CloudFrontDefaultCertificate: true }
-        WebACLId: !GetAtt MyWafWebACL.Arn
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # AWS managed CachingOptimized
 
-  # --- WAF (No changes) ---
-  MyWafWebACL:
+  # Protects the CloudFront frontend only, not the API
+  WebAcl:
     Type: AWS::WAFv2::WebACL
-    # ... (WAF configuration remains the same) ...
     Properties:
       Name: !Sub "${AWS::StackName}-Frontend-WebACL"
       Scope: CLOUDFRONT
       DefaultAction: { Allow: {} }
-      VisibilityConfig: { CloudWatchMetricsEnabled: true, MetricName: !Sub "${AWS::StackName}-WebACL-Metrics", SampledRequestsEnabled: true }
+      VisibilityConfig: { CloudWatchMetricsEnabled: true, MetricName: WebAcl, SampledRequestsEnabled: true }
       Rules:
-        - Name: AWS-AWSManagedRulesCommonRuleSet
+        - Name: AWS-CommonRuleSet
           Priority: 10
           Statement: { ManagedRuleGroupStatement: { VendorName: AWS, Name: AWSManagedRulesCommonRuleSet } }
           OverrideAction: { None: {} }
           VisibilityConfig: { CloudWatchMetricsEnabled: true, MetricName: CommonRuleSet, SampledRequestsEnabled: true }
-        - Name: RateLimitRule-1000
+        - Name: RateLimit
           Priority: 20
           Action: { Block: {} }
           Statement: { RateBasedStatement: { Limit: 1000, AggregateKeyType: IP } }
-          VisibilityConfig: { CloudWatchMetricsEnabled: true, MetricName: RateLimitRule, SampledRequestsEnabled: true }
+          VisibilityConfig: { CloudWatchMetricsEnabled: true, MetricName: RateLimit, SampledRequestsEnabled: true }
 
-  # --- Monitoring & Alarms (SNS, Alarms, Dashboard - No functional changes needed, but update Dashboard if desired) ---
-  AlertsSnsTopic:
+  # --- Monitoring and cost ---
+  AlertsTopic:
     Type: AWS::SNS::Topic
     Properties:
-      DisplayName: !Sub "${AWS::StackName}-Alerts"
+      Subscription:
+        - { Protocol: email, Endpoint: !Ref NotificationEmail }
 
-  LambdaErrorAlarm: # Points to EventReceiverFunction, still valid
+  LambdaErrorAlarm:
     Type: AWS::CloudWatch::Alarm
-    # ... (Alarm configuration remains the same) ...
     Properties:
-      AlarmName: !Sub "${AWS::StackName}-Lambda-High-Error-Rate"
-      AlarmDescription: "Alarm when EventReceiver Lambda error rate > 5% for 10 mins"
-      MetricName: Errors
+      AlarmDescription: Lambda crashed or timed out
       Namespace: AWS/Lambda
+      MetricName: Errors
       Dimensions: [{ Name: FunctionName, Value: !Ref EventReceiverFunction }]
-      Statistic: Average
+      Statistic: Sum
       Period: 300
-      EvaluationPeriods: 2
-      Threshold: 0.05
+      EvaluationPeriods: 1
+      Threshold: 0
       ComparisonOperator: GreaterThanThreshold
       TreatMissingData: notBreaching
-      AlarmActions: [ !Ref AlertsSnsTopic ]
+      AlarmActions: [!Ref AlertsTopic]
 
-
-  ApiGateway5xxAlarm: # Points to EventApi, still valid
+  Api5xxAlarm:
     Type: AWS::CloudWatch::Alarm
-    # ... (Alarm configuration remains the same) ...
     Properties:
-      AlarmName: !Sub "${AWS::StackName}-ApiGateway-High-5XX"
-      AlarmDescription: "Alarm when API Gateway 5XX errors > 5 in 5 minutes"
-      MetricName: 5XXError
+      AlarmDescription: More than 5 server errors in 5 minutes
       Namespace: AWS/ApiGateway
-      Dimensions: [{ Name: ApiName, Value: !Ref EventApi }, { Name: Stage, Value: Prod }]
+      MetricName: 5XXError
+      Dimensions:
+        - { Name: ApiName, Value: !Sub "${AWS::StackName}-api" }
+        - { Name: Stage, Value: Prod }
       Statistic: Sum
       Period: 300
       EvaluationPeriods: 1
       Threshold: 5
       ComparisonOperator: GreaterThanThreshold
-      AlarmActions: [ !Ref AlertsSnsTopic ]
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
 
-
-  OperationalDashboard: # Consider removing Authorizer Lambda widgets, or add Cognito metrics
+  Dashboard:
     Type: AWS::CloudWatch::Dashboard
-    # ... (Dashboard configuration - remove/update widgets related to AuthorizerFunction) ...
     Properties:
-      DashboardName: !Sub "${AWS::StackName}-OperationalDashboard-Cognito"
-      DashboardBody: !Sub
-        # Simplified - focusing on API and Event Receiver. Add Cognito/WAF widgets as needed.
-        '{
-          "widgets": [
-            { "type": "metric", "x": 0, "y": 0, "width": 12, "height": 6, "properties": { "metrics": [["AWS/ApiGateway", "Count", "ApiName", "${EventApi}", "Stage", "Prod", { "label": "API Requests (Prod)" }], [".", "5XXError", ".", ".", ".", ".", { "label": "API 5xx Errors", "color": "#d62728" }], [".", "4XXError", ".", ".", ".", ".", { "label": "API 4xx Errors", "color": "#ff7f0e" }]], "period": 300, "stat": "Sum", "region": "${AWS::Region}", "title": "API Gateway Requests & Errors" }},
-            { "type": "metric", "x": 12, "y": 0, "width": 12, "height": 6, "properties": { "metrics": [["AWS/Lambda", "Invocations", "FunctionName", "${EventReceiverFunction}", { "label": "Receiver Invocations"}], [".", "Errors", ".", ".", {"color": "#d62728", "label": "Receiver Errors"}]], "period": 300, "stat": "Sum", "region": "${AWS::Region}", "title": "Event Receiver Lambda" }}
-          ]
-        }'
+      DashboardName: !Sub "${AWS::StackName}-Dashboard"
+      DashboardBody: !Sub |
+        {"widgets": [
+          {"type": "metric", "x": 0, "y": 0, "width": 12, "height": 6, "properties": {"title": "API requests and errors", "region": "${AWS::Region}", "stat": "Sum", "period": 300,
+            "metrics": [["AWS/ApiGateway", "Count", "ApiName", "${AWS::StackName}-api", "Stage", "Prod"], [".", "4XXError", ".", ".", ".", "."], [".", "5XXError", ".", ".", ".", "."]]}},
+          {"type": "metric", "x": 12, "y": 0, "width": 12, "height": 6, "properties": {"title": "Lambda", "region": "${AWS::Region}", "stat": "Sum", "period": 300,
+            "metrics": [["AWS/Lambda", "Invocations", "FunctionName", "${EventReceiverFunction}"], [".", "Errors", ".", "."]]}}
+        ]}
 
-
-  # --- Cost Budget (No changes) ---
-  MyCostBudget:
+  CostBudget:
     Type: AWS::Budgets::Budget
-    # ... (Budget configuration remains the same) ...
     Properties:
       Budget:
-        BudgetName: !Sub "${AWS::StackName}-CloudathonBudget"
+        BudgetName: !Sub "${AWS::StackName}-Budget"
         BudgetType: COST
         TimeUnit: MONTHLY
-        BudgetLimit: { Amount: 10.0, Unit: USD }
-        CostFilters: { TagKeyValue: [ !Sub "aws:cloudformation:stack-name$${AWS::StackName}" ] }
+        BudgetLimit: { Amount: 10, Unit: USD }
       NotificationsWithSubscribers:
         - Notification: { NotificationType: ACTUAL, ComparisonOperator: GREATER_THAN, Threshold: 80, ThresholdType: PERCENTAGE }
           Subscribers: [{ SubscriptionType: EMAIL, Address: !Ref NotificationEmail }]
 
 Outputs:
-  ApiEndpoint: # Still relevant for the backend API URL
-    Description: "API Gateway endpoint URL (requires Cognito JWT)"
+  ApiEndpoint:
     Value: !Sub "https://${EventApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/events"
-  CloudFrontDistributionDomainName: # Still relevant for frontend URL
-    Description: "CloudFront domain name for the frontend website"
-    Value: !GetAtt MyCloudFrontDistribution.DomainName
-  FrontendBucketName: # Still relevant
-    Description: "Name of the S3 bucket hosting frontend assets"
+  FrontendUrl:
+    Value: !Sub "https://${Distribution.DomainName}"
+  FrontendBucketName:
     Value: !Ref FrontendBucket
-  CognitoUserPoolId: # NEW: Needed for frontend config
-    Description: "ID of the Cognito User Pool"
-    Value: !Ref MyCognitoUserPool
-  CognitoUserPoolClientId: # NEW: Needed for frontend config
-    Description: "Client ID of the Cognito User Pool App Client"
-    Value: !Ref MyCognitoUserPoolClient
-  # OperationalDashboardUrl: Still relevant (name might change)
-  # AlertsSnsTopicArn: Still relevant
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient

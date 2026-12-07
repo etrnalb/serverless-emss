@@ -4,9 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>EMS Login</title>
-    <link rel="stylesheet" href="style.css"> <script src="https://unpkg.com/@aws-amplify/core@latest/dist/aws-amplify-core.min.js"></script>
-    <script src="https://unpkg.com/@aws-amplify/auth@latest/dist/aws-amplify-auth.min.js"></script>
-    <script src="aws-exports.js"></script>
+    <link rel="stylesheet" href="style.css"> 
+    <script src="config.js"></script>
     </head>
 <body>
     <div class="container">
@@ -21,15 +20,6 @@
             <button type="submit">Login</button>
         </form>
         <div id="error-message" class="error" style="display: none; margin-top: 15px;"></div>
-        <div id="mfa-section" style="display: none; margin-top: 20px;">
-            <hr>
-            <p>Enter code from your authenticator app:</p>
-            <label for="mfaCode">MFA Code:</label><br>
-            <input type="text" id="mfaCode" name="mfaCode" autocomplete="off"><br><br>
-            <button type="button" id="confirm-mfa-button">Confirm Code</button>
-        </div>
-        <p style="margin-top: 20px; text-align: center;">
-            </p>
     </div>
 
     <script src="login.js"></script>
